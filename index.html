@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tongits Stats Recorder Pro</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.25/jspdf.plugin.autotable.min.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background-color: #121212; color: #e0e0e0; display: flex; justify-content: center; padding: 20px; }
+        .container { background: #1e1e1e; padding: 25px; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); width: 100%; max-width: 450px; text-align: center; }
+        .hidden { display: none; }
+        input, select, button { width: 100%; padding: 12px; margin: 8px 0; border-radius: 6px; border: 1px solid #333; box-sizing: border-box; font-size: 1rem; }
+        input { background: #2d2d2d; color: white; }
+        button { background-color: #27ae60; color: white; border: none; cursor: pointer; font-weight: bold; }
+        button:hover { background-color: #2ecc71; }
+        .timer { font-size: 2.5rem; font-weight: bold; color: #f1c40f; margin: 15px 0; font-family: monospace; }
+        .winner-btn { background-color: #2980b9; }
+        .danger-btn { background-color: #c0392b; }
+        .pdf-btn { background-color: #8e44ad; }
+        .summary-box { background: #2d2d2d; padding: 15px; border-radius: 8px; text-align: left; margin-bottom: 20px; }
+        .summary-item { display: flex; justify-content: space-between; margin: 5px 0; border-bottom: 1px solid #444; padding-bottom: 5px; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div id="setup-screen">
+        <h2>Tongits Setup</h2>
+        <input type="text" id="p1" placeholder="Player 1 Name">
+        <input type="text" id="p2" placeholder="Player 2 Name">
+        <input type="text" id="p3" placeholder="Player 3 Name">
+        <input type="number" id="starting-chips" placeholder="Starting Chips Amount">
+        <button onclick="setupGame()">Start Game</button>
+    </div>
+
+    <div id="bet-screen" class="hidden">
+        <h2 id="round-display">Round 1</h2>
+        <label>Select Bet Amount (1-10):</label>
+        <select id="bet-amount">
+            <script>for(let i=1; i<=10; i++) document.write(`<option value="${i}">${i}</option>`)</script>
+        </select>
+        <button onclick="startRound()">Start Round</button>
+    </div>
+
+    <div id="timer-screen" class="hidden">
+        <h2 id="timer-round-title">Round 1</h2>
+        <div class="timer" id="display-timer">00:00</div>
+        <button class="danger-btn" onclick="showWinnerSelection()">DECLARE</button>
+    </div>
+
+    <div id="winner-screen" class="hidden">
+        <h2>Who Won Round <span id="win-round-num"></span>?</h2>
+        <div id="winner-buttons"></div>
+    </div>
+
+    <div id="post-round-screen" class="hidden">
+        <h2>Round Complete</h2>
+        <div id="current-balances" class="summary-box"></div>
+        <button onclick="goToBetting()">Next Round</button>
+        <button class="danger-btn" onclick="showFinalStats()">End Game</button>
+    </div>
+
+    <div id="final-stats-screen" class="hidden">
+        <h2>Final Game Stats</h2>
+        <div id="final-summary-content" class="summary-box"></div>
+        <button class="pdf-btn" onclick="downloadPDF()">Download .PDF</button>
+        <button onclick="downloadCSV()">Download .CSV</button>
+        <button style="background:#555" onclick="location.reload()">New Game</button>
+    </div>
+</div>
+
+<script>
+    let players = [];
+    let balances = [];
+    let initialChips = 0;
+    let currentRound = 1;
+    let startTime, timerInterval;
+    let gameHistory = [];
+    let totalElapsedMs = 0;
+
+    function setupGame() {
+        const n1 = document.getElementById('p1').value.trim();
+        const n2 = document.getElementById('p2').value.trim();
+        const n3 = document.getElementById('p3').value.trim();
+        initialChips = parseInt(document.getElementById('starting-chips').value);
+        if(!n1 || !n2 || !n3 || isNaN(initialChips)) return alert("Please fill all fields");
+        players = [n1, n2, n3];
+        balances = [initialChips, initialChips, initialChips];
+        showScreen('bet-screen');
+    }
+
+    function startRound() {
+        startTime = new Date();
+        document.getElementById('timer-round-title').innerText = `Round ${currentRound}`;
+        showScreen('timer-screen');
+        let seconds = 0;
+        timerInterval = setInterval(() => {
+            seconds++;
+            const mins = Math.floor(seconds / 60).toString().padStart(2, '0');
+            const secs = (seconds % 60).toString().padStart(2, '0');
+            document.getElementById('display-timer').innerText = `${mins}:${secs}`;
+        }, 1000);
+    }
+
+    function showWinnerSelection() {
+        clearInterval(timerInterval);
+        document.getElementById('win-round-num').innerText = currentRound;
+        const btnContainer = document.getElementById('winner-buttons');
+        btnContainer.innerHTML = '';
+        players.forEach((name, index) => {
+            const btn = document.createElement('button');
+            btn.className = 'winner-btn';
+            btn.innerText = name;
+            btn.onclick = () => recordRound(index);
+            btnContainer.appendChild(btn);
+        });
+        showScreen('winner-screen');
+    }
+
+    function recordRound(winnerIndex) {
+        const endTime = new Date();
+        const bet = parseInt(document.getElementById('bet-amount').value);
+        const elapsedMs = endTime - startTime;
+        totalElapsedMs += elapsedMs;
+
+        players.forEach((_, i) => {
+            balances[i] += (i === winnerIndex) ? (bet * 2) : -bet;
+        });
+
+        const roundData = {
+            round: currentRound,
+            bet: bet,
+            start_time: startTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            end_time: endTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            elapse_time_in_minutes: Math.round(elapsedMs / 60000),
+            summary: players.map((p, i) => ({
+                player: p,
+                status: i === winnerIndex ? "W" : "L",
+                amount: i === winnerIndex ? (bet * 2) : -bet,
+                balance: balances[i]
+            }))
+        };
+
+        gameHistory.push(roundData);
+        sessionStorage.setItem(`round_${currentRound}`, JSON.stringify(roundData));
+        
+        let html = "<strong>Current Balances:</strong><br>";
+        players.forEach((p, i) => html += `<div class='summary-item'><span>${p}</span><span>${balances[i]}</span></div>`);
+        document.getElementById('current-balances').innerHTML = html;
+        showScreen('post-round-screen');
+    }
+
+    function showFinalStats() {
+        const totalHours = (totalElapsedMs / 3600000).toFixed(2);
+        let html = `<strong>Total Time:</strong> ${totalHours} hours<br><br>`;
+        html += `<strong>Net Win/Loss:</strong><br>`;
+        players.forEach((p, i) => {
+            const net = balances[i] - initialChips;
+            html += `<div class='summary-item'><span>${p}</span><span>${net >= 0 ? '+' : ''}${net}</span></div>`;
+        });
+        document.getElementById('final-summary-content').innerHTML = html;
+        showScreen('final-stats-screen');
+    }
+
+    function getFileName(ext) {
+        const dateStr = new Date().toISOString().slice(0,10);
+        return `${dateStr}_${players[0]}_${players[1]}_${players[2]}_${currentRound}ROUNDS.${ext}`;
+    }
+
+    function downloadPDF() {
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF();
+        const totalHours = (totalElapsedMs / 3600000).toFixed(2);
+
+        // Header Section
+        doc.setFontSize(18);
+        doc.text("Tongits Game Summary", 14, 20);
+        doc.setFontSize(12);
+        doc.text(`Total Duration: ${totalHours} Hours`, 14, 30);
+        doc.text(`Initial Chips: ${initialChips} per player`, 14, 37);
+
+        // Player Final Net Stats
+        let yPos = 47;
+        doc.text("Final Net Results:", 14, yPos);
+        players.forEach((p, i) => {
+            yPos += 7;
+            const net = balances[i] - initialChips;
+            doc.text(`${p}: ${net >= 0 ? '+' : ''}${net}`, 20, yPos);
+        });
+
+        // Table Data
+        const tableBody = gameHistory.map(r => [
+            r.round, r.bet, r.start_time, r.end_time, r.elapse_time_in_minutes,
+            r.summary[0].amount, r.summary[1].amount, r.summary[2].amount
+        ]);
+
+        doc.autoTable({
+            startY: yPos + 10,
+            head: [['Rnd', 'Bet', 'Start', 'End', 'Mins', players[0], players[1], players[2]]],
+            body: tableBody,
+            theme: 'grid'
+        });
+
+        doc.save(getFileName('pdf'));
+    }
+
+    function downloadCSV() {
+        let csv = `ROUND,BET,START TIME,END TIME,ELAPSE MINS,${players[0]},${players[1]},${players[2]}\n`;
+        gameHistory.forEach(r => {
+            csv += [r.round, r.bet, r.start_time, r.end_time, r.elapse_time_in_minutes,
+                    r.summary[0].amount, r.summary[1].amount, r.summary[2].amount].join(",") + "\n";
+        });
+        const blob = new Blob([csv], { type: 'text/csv' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = getFileName('csv');
+        a.click();
+    }
+
+    function goToBetting() {
+        currentRound++;
+        document.getElementById('round-display').innerText = `Round ${currentRound}`;
+        showScreen('bet-screen');
+    }
+
+    function showScreen(id) {
+        document.querySelectorAll('.container > div').forEach(div => div.classList.add('hidden'));
+        document.getElementById(id).classList.remove('hidden');
+    }
+</script>
+
+</body>
+</html>
